@@ -57,9 +57,11 @@ local function point_at(path, s)
   return { x = points[lo].x + (points[hi].x - points[lo].x) * f, y = points[lo].y + (points[hi].y - points[lo].y) * f }
 end
 
--- Body nodes, head first, with the head at arc length s. Runs every tick while coiling, so it finds
--- the head's segment once and walks back along the path from there.
-function M.nodes_at(path, s, count)
+-- Body nodes, head first, with the head at arc length s and each node `spacing` (default 1) further
+-- back. Runs every tick while coiling, so it finds the head's segment once and walks back along the
+-- path from there.
+function M.nodes_at(path, s, count, spacing)
+  spacing = spacing or 1
   local points, cum = path.points, path.cum
   local nodes = { point_at(path, s) }
   local lo = 1
@@ -69,7 +71,7 @@ function M.nodes_at(path, s, count)
     if cum[mid] <= s then lo = mid else hi = mid end
   end
   for i = 1, count - 1 do
-    local t = s - i
+    local t = s - i * spacing
     if t <= 0 then
       nodes[i + 1] = points[1]
     else
@@ -81,6 +83,16 @@ function M.nodes_at(path, s, count)
     end
   end
   return nodes
+end
+
+-- `count` body nodes along the current body's path, head first, squeezed or stretched to fill it
+-- from `head_back` tiles behind its first node (default 0) to the tail.
+function M.refit(body_nodes, count, head_back)
+  local points = {}
+  for i = #body_nodes, 1, -1 do points[#points + 1] = { x = body_nodes[i].x, y = body_nodes[i].y } end
+  local path = finish(points)
+  local s = math.max(0, path.length - (head_back or 0))
+  return M.nodes_at(path, s, count, s / math.max(1, count - 1))
 end
 
 -- A tight curl of `count` nodes around centre, head on the inside, for a hatchling.

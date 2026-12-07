@@ -294,6 +294,7 @@ phases["nests-add"] = {
     expansion_enabled = false, growth_enabled = false, nest_enabled = false, hatch_enabled = false,
     growth_midpoint = { ["medium-demolisher"] = 1, ["big-demolisher"] = 1 },
     growth_width = 0.001,
+    growth_dust_lead = 0, -- grow at once: init runs growth and checks the sizes in the same tick
     eggs_min = 4, eggs_max = 4,
     egg_min_age = 60, egg_old_age = 600,
     nest_build_ticks = 120,
@@ -331,6 +332,15 @@ phases["nests-add"] = {
       if unit.prototype.name == "big-demolisher" then bigs = bigs + 1 end
     end
     H.check("some-reach-max-size", bigs > 0, bigs .. " big demolishers")
+    -- A bigger size needs more body nodes than the body it grew from; segments left without nodes
+    -- have no position and aren't on the map.
+    local missing = 0
+    for _, unit in pairs(vulcanus().get_segmented_units()) do
+      for _, segment in ipairs(unit.segments) do
+        if not segment.position then missing = missing + 1 end
+      end
+    end
+    H.equal("growth-places-every-segment", missing, 0)
     remote.call(MOD, "set_tuning", { nest_min_chunks = 1, nest_max_trips = 1 })
     H.equal("nest-trip-starts", run("nest"), 1)
     H.equal("only-one-trip-at-a-time", run("nest"), 0)
@@ -528,7 +538,7 @@ phases["nest-interrupt-add"] = {
   tuning = {
     expansion_enabled = false, growth_enabled = false, nest_enabled = false, hatch_enabled = false,
     growth_midpoint = { ["medium-demolisher"] = 1, ["big-demolisher"] = 1 },
-    growth_width = 0.001, growth_tiers_above_native = 2,
+    growth_width = 0.001, growth_tiers_above_native = 2, growth_dust_lead = 0,
     nest_min_chunks = 1, nest_max_trips = 1,
   },
   init = function()
