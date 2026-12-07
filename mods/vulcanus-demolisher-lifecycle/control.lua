@@ -141,6 +141,7 @@ local function setup_storage()
   storage.next_event = storage.next_event or {}
   storage.last_event = storage.last_event or {}
   storage.trips = storage.trips or {}
+  storage.growing = storage.growing or {}
   storage.nests = storage.nests or {}
   storage.next_nest_id = storage.next_nest_id or 1
   storage.egg_registrations = storage.egg_registrations or {}
@@ -597,15 +598,30 @@ end
 
 local function grow(surface, tid, t, next_name)
   local unit = t.unit
+  local old_nodes = unit.get_body_nodes()
   creating = true
   local replacement = surface.create_segmented_unit({
     name = next_name,
     force = unit.force,
     territory = t.territory,
-    body_nodes = unit.get_body_nodes(),
+    body_nodes = old_nodes,
   })
   creating = false
   if not replacement then return false end
+  -- The bigger size needs more body nodes than the old body has, and the engine leaves segments
+  -- without nodes off the map. So squeeze its full node count into the old body's length: every
+  -- segment is placed, and the body spreads out to full length as it moves (about a minute of
+  -- patrolling for small to medium).
+  -- A new body's head segment sits on its first node, and on the next tick the engine adds nodes
+  -- ahead of it for the head's front (about 1 tile for small, 2 for medium), which would throw the
+  -- head forward. So start the nodes at the old head segment: the new head appears where the old
+  -- one was.
+  local head_back = 0
+  local head = unit.segments[1].position
+  if head then
+    head_back = math.sqrt((old_nodes[1].x - head.x) ^ 2 + (old_nodes[1].y - head.y) ^ 2)
+  end
+  replacement.set_body_nodes(coil.refit(old_nodes, replacement.max_body_nodes, head_back))
   replacement.health = replacement.max_health * unit.health_ratio
   local old_number = unit.unit_number
   storage.retry_after[replacement.unit_number] = storage.retry_after[old_number]
@@ -620,6 +636,68 @@ local function grow(surface, tid, t, next_name)
   return true
 end
 
+-- Growing happens inside a cloud of dust: the game's demolisher death dust puffs up along the body
+-- for growth_dust_lead ticks, the swap happens inside it, and puffing goes on for growth_dust_tail
+-- ticks over the new body before the cloud is left to clear.
+local DUST_SMOKES = { "demolisher-dying-smoke", "demolisher-dying-smoke", "magma-eruption-dark-smoke" }
+
+-- One tick of dust around a growing demolisher: puffs on random body nodes, scattered up to
+-- growth_dust_spread tiles across.
+local function puff_dust(surface, unit)
+  local nodes = unit.get_body_nodes()
+  local spread = T("growth_dust_spread")
+  for _ = 1, T("growth_dust_puffs") do
+    local node = nodes[math.random(1, #nodes)]
+    surface.create_trivial_smoke({
+      name = DUST_SMOKES[math.random(1, #DUST_SMOKES)],
+      position = { x = node.x + (math.random() - 0.5) * spread, y = node.y + (math.random() - 0.5) * spread },
+    })
+  end
+end
+
+local function start_growth(surface, tid, t, next_name)
+  local g = { tid = tid, unit = t.unit, next_name = next_name, swap_at = game.tick + T("growth_dust_lead") }
+  g.until_tick = g.swap_at + T("growth_dust_tail")
+  storage.growing[t.unit_number] = g
+  puff_dust(surface, t.unit)
+  if T("growth_dust_lead") <= 0 then
+    storage.growing[t.unit_number] = nil
+    if not grow(surface, tid, t, next_name) then return false end
+    g.unit, g.grown = index.get(tid).unit, true
+    storage.growing[g.unit.unit_number] = g
+  end
+  return true
+end
+
+local function update_growing(surface)
+  local moved = {}
+  for number, g in pairs(storage.growing) do
+    local t = index.get(g.tid)
+    if not (g.unit.valid and t and t.unit == g.unit) then
+      storage.growing[number] = nil -- died, or replaced some other way
+    else
+      if not g.grown and game.tick >= g.swap_at then
+        storage.growing[number] = nil
+        if grow(surface, g.tid, t, g.next_name) then
+          g.unit, g.grown = index.get(g.tid).unit, true
+          moved[#moved + 1] = g
+        end
+      end
+      if g.unit.valid then puff_dust(surface, g.unit) end
+      if game.tick >= g.until_tick then storage.growing[g.unit.unit_number] = nil end
+    end
+  end
+  for _, g in ipairs(moved) do
+    if game.tick < g.until_tick then storage.growing[g.unit.unit_number] = g end
+  end
+end
+
+-- Waiting in the dust for its swap: not available to grow again or to nest.
+local function growth_pending(unit_number)
+  local g = storage.growing[unit_number]
+  return g ~= nil and not g.grown
+end
+
 local function run_growth(surface)
   local list = living_territories()
   local tiers = T("tiers")
@@ -630,7 +708,7 @@ local function run_growth(surface)
     list[#list] = nil
     local tid, t = entry.tid, entry.t
     local tier = tier_of(t.unit.prototype.name)
-    if tier and tier < #tiers and not storage.trips[t.unit_number] then
+    if tier and tier < #tiers and not storage.trips[t.unit_number] and not growth_pending(t.unit_number) then
       local next_name = tiers[tier + 1]
       local midpoint = T("growth_midpoint")[next_name]
       if midpoint then
@@ -643,7 +721,7 @@ local function run_growth(surface)
         end
         if tier + 1 <= native + T("growth_tiers_above_native")
           and math.random() < sigmoid((t.count - midpoint) / T("growth_width")) then
-          return grow(surface, tid, t, next_name)
+          return start_growth(surface, tid, t, next_name)
         end
       end
     end
@@ -714,7 +792,7 @@ local function run_nest(surface)
   for _, entry in ipairs(living_territories()) do
     local t = entry.t
     local number = t.unit_number
-    if t.count >= min_chunks and t.unit.prototype.name == max_tier and not storage.trips[number]
+    if t.count >= min_chunks and t.unit.prototype.name == max_tier and not storage.trips[number] and not growth_pending(number)
       and game.tick >= (storage.retry_after[number] or 0) and not owns_nest(entry.tid) then
       candidates[#candidates + 1] = entry
     end
@@ -1341,6 +1419,7 @@ script.on_event(defines.events.on_surface_deleted, function(event)
     storage.deaths = {}
     storage.clearing = nil
     storage.trips = {}
+    storage.growing = {}
     storage.nests = {}
     storage.egg_registrations = {}
     storage.wreck = {}
@@ -1418,6 +1497,7 @@ script.on_event(defines.events.on_tick, function(event)
   if storage.deaths[1] then profiled("death", process_one_death) end
   if storage.clearing or storage.pending[1] then profiled("pending", process_pending, surface) end
   if next(storage.trips) then profiled("trips", update_trips, surface) end
+  if next(storage.growing) then profiled("growing", update_growing, surface) end
   step_vibration_sweep(surface)
   -- At most one event per tick; others that are due wait for the next tick.
   local enabled = game.map_settings.enemy_expansion.enabled
@@ -1501,6 +1581,15 @@ remote.add_interface("vulcanus-demolisher-lifecycle", {
     }
   end,
   -- Nesting trips in progress: {unit_number, phase, site, chunk, started}.
+  -- Demolishers growing inside a dust cloud: {unit_number, next_name, swap_at, until_tick, grown}.
+  get_growing = function()
+    local result = {}
+    for number, g in pairs(storage.growing or {}) do
+      result[#result + 1] = { unit_number = number, next_name = g.next_name, swap_at = g.swap_at,
+        until_tick = g.until_tick, grown = g.grown or false }
+    end
+    return result
+  end,
   get_trips = function()
     local result = {}
     for _, trip in pairs(storage.trips or {}) do

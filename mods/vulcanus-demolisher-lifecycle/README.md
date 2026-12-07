@@ -5,7 +5,7 @@ Allows demolishers to grow and spawn young.
 This README tracks remaining work while the mod is in development. Once the work below is done it
 goes back to being player-facing text for the mod portal.
 
-## Current behaviour (0.2.0, Factorio 2.1)
+## Current behaviour (1.0.0, Factorio 2.1)
 
 - **Setup.** The mod sets itself up whenever Vulcanus exists: in a new game, when Vulcanus is first
   created, or when the mod is added to a save that has already been to Vulcanus.
@@ -50,7 +50,15 @@ goes back to being player-facing text for the mod portal.
 - **Growth.** Each growth event looks at a few random demolishers; one may grow a size (small →
   medium → big), with a sigmoid chance on its territory size (50% at 120 chunks for medium, 180
   for big). It can't grow more than one size above what the map generator places at its
-  territory's centre. Growing replaces the demolisher with the bigger one in the same body.
+  territory's centre. Growing replaces the demolisher with the bigger one in the same body. A
+  bigger size has more body nodes (small 55, medium 81, big 106), and the engine leaves segments
+  without a node off the map, so the new body's nodes are squeezed into the old body's length:
+  every segment is placed at once (`nests` test), and the body stretches out from the tail as the
+  demolisher moves, since the engine adds nodes at the head 1 tile apart. Small to medium takes
+  about a minute of patrolling; an asleep demolisher stays squeezed until it wakes.
+  The swap happens inside a cloud of the game's own dust (demolisher death smoke and magma
+  eruption smoke), about 7 tiles across, that puffs up around the body for 2/3 s before the swap
+  and 1/2 s after it, then takes about 6 s to clear.
 - **Nesting.** Each nest event may send one max-size demolisher with a territory of at least 150
   chunks (at most 2 trips at once, one nest per demolisher) on a nesting trip:
   1. *Travel:* its AI is put in the `investigating` state toward the nest site, the explored chunk
@@ -106,7 +114,7 @@ goes back to being player-facing text for the mod portal.
 
 ## Testing this build
 
-- **Install:** copy `vulcanus-demolisher-lifecycle_0.2.0.zip` into your Factorio `mods` folder (Factorio
+- **Install:** copy `vulcanus-demolisher-lifecycle_1.0.0.zip` into your Factorio `mods` folder (Factorio
   2.1 with Space Age). Start a new game or add it to a save; it says nothing in chat unless enemy
   expansion is off or Vulcanus is in no-enemies mode.
 - **Speed:** *Expansion interval override* (map settings) is 10 ticks, so expansion, growth, nesting

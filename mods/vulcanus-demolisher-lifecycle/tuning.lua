@@ -32,6 +32,12 @@ local defaults = {
   -- Distance gate: a demolisher can grow at most this many sizes above what the map generator
   -- places at its distance from the origin (demolisher_variation_expression).
   growth_tiers_above_native = 1,
+  -- Dust cloud around a growth: ticks of dust before the swap and after it, puffs per tick, and
+  -- how many tiles across the puffs scatter around the body.
+  growth_dust_lead = 40,
+  growth_dust_tail = 30,
+  growth_dust_puffs = 8,
+  growth_dust_spread = 7,
 
   -- Nesting.
   nest_min_chunks = 150,      -- territory size needed to nest
